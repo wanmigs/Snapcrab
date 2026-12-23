@@ -1,0 +1,75 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><link rel="stylesheet" href="style.css">
+<style>
+  body { padding: 18px 22px 70px; user-select: text; -webkit-user-select: text; }
+  h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--mute); margin: 22px 0 8px; }
+  .row { display: flex; align-items: center; gap: 10px; padding: 5px 0; }
+  .row label { flex: 1; }
+  .row input[type=text], .row input[type=number], .row select { width: 220px; }
+  .hk input { width: 150px; text-align: center; cursor: pointer; }
+  textarea { width: 100%; height: 64px; font: 12px ui-monospace, monospace; }
+  .note { color: var(--mute); font-size: 11px; }
+  footer { position: fixed; left: 0; right: 0; bottom: 0; padding: 12px 22px; background: var(--panel); border-top: 1px solid var(--line); display: flex; gap: 8px; justify-content: flex-end; align-items: center; }
+  footer span { margin-right: auto; color: var(--mute); }
+</style></head>
+<body>
+<h2>General</h2>
+<div class="row"><label>Save captures to</label><input type="text" id="save_dir"></div>
+<div class="row"><label>Screenshot format</label><select id="format"><option value="png">PNG</option><option value="jpg">JPG</option></select></div>
+<div class="row"><label>Copy to clipboard after capture</label><input type="checkbox" id="copy_to_clipboard"></div>
+<div class="row"><label>Show Quick Access overlay</label><input type="checkbox" id="show_overlay"></div>
+<div class="row"><label>Auto-close overlay after (seconds, 0 = never)</label><input type="number" id="overlay_seconds" min="0"></div>
+<div class="row"><label>Play capture sound</label><input type="checkbox" id="sound"></div>
+<div class="row"><label>Freeze screen while selecting an area</label><input type="checkbox" id="freeze_screen"></div>
+<div class="row"><label>Include window shadow</label><input type="checkbox" id="window_shadow"></div>
+<h2>Recording</h2>
+<div class="row"><label>Record microphone audio</label><input type="checkbox" id="record_audio"></div>
+<div class="row"><label>Show mouse clicks</label><input type="checkbox" id="record_clicks"></div>
+<div class="row"><label>GIF frame rate</label><input type="number" id="gif_fps" min="1" max="50"></div>
+<div class="row"><label>GIF max width (px)</label><input type="number" id="gif_width" min="100"></div>
+<div class="note" id="ff"></div>
+<h2>Upload</h2>
+<div class="note">Shell command run with <code>$FILE</code> set to the capture. The first URL it prints is copied. Example:<br>
+<code>curl -s -F "file=@$FILE" https://your-host.example/upload</code></div>
+<textarea id="upload_command" spellcheck="false"></textarea>
+<h2>Keyboard shortcuts</h2>
+<div class="note">Click a field and press the new shortcut. Backspace clears it.</div>
+<div id="hks"></div>
+<footer><span id="status"></span><button id="reset">Defaults</button><button class="primary" id="save">Save</button></footer>
+<script src="common.js"></script>
+<script>
+const LABELS = { area: 'Capture Area', window: 'Capture Window', fullscreen: 'Capture Fullscreen', ocr: 'Capture Text (OCR)',
+  record: 'Record Screen', gif: 'Record GIF', scrolling: 'Scrolling Capture', previous: 'Capture Previous Area',
+  allinone: 'All-in-One', history: 'Capture History', restore: 'Restore Last Capture' };
+const FIELDS = ['save_dir', 'format', 'copy_to_clipboard', 'show_overlay', 'overlay_seconds', 'sound', 'freeze_screen', 'window_shadow',
+  'record_audio', 'record_clicks', 'gif_fps', 'gif_width', 'upload_command'];
+let cfg;
+
+function fill() {
+  for (const f of FIELDS) { const el = $('#' + f); if (el.type === 'checkbox') el.checked = cfg[f]; else el.value = cfg[f]; }
+  $('#ff').textContent = cfg.ffmpeg ? 'ffmpeg found: GIF export and video trimming enabled.' : 'ffmpeg not found. Install it (brew install ffmpeg) for GIF export and trimming.';
+  $('#hks').innerHTML = Object.keys(LABELS).map((a) => `<div class="row hk"><label>${LABELS[a]}</label><input type="text" readonly data-a="${a}" value="${esc(cfg.hotkeys[a] || '')}" placeholder="None"></div>`).join('');
+}
+$('#hks').addEventListener('keydown', (e) => {
+  const el = e.target; if (!el.dataset.a) return;
+  e.preventDefault();
+  if (e.key === 'Backspace') { el.value = ''; return; }
+  if (['Meta', 'Shift', 'Alt', 'Control'].includes(e.key)) return;
+  const mods = [e.metaKey && 'Cmd', e.ctrlKey && 'Ctrl', e.altKey && 'Alt', e.shiftKey && 'Shift'].filter(Boolean);
+  if (!mods.length) return;
+  el.value = [...mods, e.code.replace(/^Key|^Digit/, '')].join('+');
+});
+$('#save').onclick = async () => {
+  for (const f of FIELDS) { const el = $('#' + f); cfg[f] = el.type === 'checkbox' ? el.checked : el.type === 'number' ? +el.value : el.value; }
+  cfg.hotkeys = Object.fromEntries([...document.querySelectorAll('[data-a]')].map((el) => [el.dataset.a, el.value]));
+  const { ffmpeg, ...config } = cfg;
+  try { await inv('set_config', { config }); $('#status').textContent = 'Saved ✓'; }
+  catch (e) { $('#status').textContent = 'Saved, but some shortcuts failed: ' + e; }
+};
+$('#reset').onclick = () => {
+  cfg.hotkeys = { area: 'Alt+Shift+1', window: 'Alt+Shift+2', fullscreen: 'Alt+Shift+3', ocr: 'Alt+Shift+4', record: 'Alt+Shift+5',
+    gif: 'Alt+Shift+6', scrolling: 'Alt+Shift+7', previous: 'Alt+Shift+8', allinone: 'Alt+Shift+9', history: 'Alt+Shift+0' };
+  fill();
+};
+inv('get_config').then((c) => { cfg = c; fill(); });
+</script></body></html>

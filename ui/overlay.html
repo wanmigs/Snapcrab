@@ -1,0 +1,88 @@
+<!doctype html>
+<html class="clear"><head><meta charset="utf-8"><link rel="stylesheet" href="style.css">
+<style>
+  body { padding: 8px; overflow: hidden; }
+  .card { position: relative; width: 284px; height: 172px; margin-top: 10px; border-radius: 12px; overflow: hidden; background: #111;
+          box-shadow: 0 6px 22px rgba(0,0,0,.35), 0 0 0 .5px rgba(255,255,255,.2); animation: in .25s ease-out; }
+  @keyframes in { from { transform: translateX(-30px); opacity: 0; } }
+  .card .m { width: 100%; height: 100%; object-fit: cover; cursor: grab; }
+  .hover { position: absolute; inset: 0; background: rgba(0,0,0,.55); opacity: 0; transition: .15s; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 34px 22px 38px; }
+  .card:hover .hover { opacity: 1; }
+  .hover button { background: rgba(255,255,255,.92); color: #111; border: 0; font-weight: 600; border-radius: 8px; }
+  .hover button:hover { background: #fff; }
+  .corner { position: absolute; width: 22px; height: 22px; border-radius: 50%; border: 0; padding: 0; background: rgba(255,255,255,.92); color: #111; font-size: 12px; line-height: 22px; text-align: center; }
+  .x { top: 7px; left: 7px; } .del { top: 7px; right: 7px; }
+  .foot { position: absolute; left: 0; right: 0; bottom: 6px; display: flex; justify-content: center; gap: 6px; }
+  .foot button { padding: 2px 9px; font-size: 11px; background: rgba(255,255,255,.18); color: #fff; border: 0; border-radius: 6px; }
+  .foot button:hover { background: rgba(255,255,255,.32); }
+  .badge { position: absolute; bottom: 8px; left: 8px; background: rgba(0,0,0,.6); color: #fff; font-size: 10px; padding: 1px 6px; border-radius: 4px; pointer-events: none; }
+</style></head>
+<body class="clear"><div id="list"></div>
+<script src="common.js"></script>
+<script>
+// Quick Access overlay: one card per recent capture.
+const timers = {};
+let seconds = 0;
+
+function act(name, path, kind) {
+  const close = () => inv('overlay_close', { path });
+  ({
+    copy: () => { inv('copy_file', { path }); toast('Copied'); close(); },
+    reveal: () => { inv('reveal', { path }); close(); },
+    edit: () => { inv('edit', { path }); close(); },
+    pin: () => { inv('pin', { path }); close(); },
+    text: () => inv('ocr_file', { path }).then((t) => toast(t ? 'Text copied' : 'No text found')),
+    upload: () => { toast('Uploading…', 60000); inv('upload', { path }).then(() => { toast('Link copied'); close(); }, (e) => toast(String(e), 4000)); },
+    del: () => inv('delete_file', { path }),
+    close,
+  })[name]();
+}
+
+async function render() {
+  const { items, seconds: s } = await inv('overlay_items');
+  seconds = s;
+  const list = $('#list');
+  // Keep existing cards (avoid restarting videos); add new ones on top.
+  const want = new Set(items.map((i) => i.path));
+  [...list.children].forEach((el) => { if (!want.has(el.dataset.path)) el.remove(); });
+  items.slice().reverse().forEach((it) => {
+    if ([...list.children].some((el) => el.dataset.path === it.path)) return;
+    const el = document.createElement('div');
+    el.className = 'card'; el.dataset.path = it.path;
+    const editLabel = it.kind === 'video' ? 'Trim' : 'Annotate';
+    el.innerHTML = `${mediaEl(it, 'm')}
+      ${it.kind !== 'image' ? `<span class="badge">${it.kind.toUpperCase()}</span>` : ''}
+      <div class="hover">
+        <button data-a="copy">Copy</button><button data-a="reveal">Save</button>
+        <button data-a="edit">${editLabel}</button><button data-a="pin" ${it.kind !== 'image' ? 'disabled' : ''}>Pin</button>
+        <button class="corner x" data-a="close" title="Close">✕</button>
+        <button class="corner del" data-a="del" title="Delete">🗑</button>
+        <div class="foot">
+          ${it.kind === 'image' ? '<button data-a="text">Copy Text</button>' : ''}
+          <button data-a="upload">Upload</button>
+        </div>
+      </div>`;
+    el.onclick = (e) => { const a = e.target.dataset.a; if (a) act(a, it.path, it.kind); };
+    el.querySelector('.hover').onmousedown = (e) => {
+      if (!e.target.dataset.a) dragOnMove(e, it.path, it.kind, () => inv('overlay_close', { path: it.path }));
+    };
+    el.onmouseenter = () => clearTimeout(timers[it.path]);
+    el.onmouseleave = () => arm(it.path);
+    list.prepend(el);
+    arm(it.path);
+  });
+  requestAnimationFrame(() => inv('overlay_layout', { height: document.body.scrollHeight + 4 }));
+}
+
+function arm(path) {
+  clearTimeout(timers[path]);
+  if (seconds > 0) timers[path] = setTimeout(() => inv('overlay_close', { path }), seconds * 1000);
+}
+
+T.event.listen('overlay-changed', render);
+T.event.listen('file-updated', (e) => {
+  const el = [...document.querySelectorAll('.card')].find((c) => c.dataset.path === e.payload);
+  if (el) el.querySelector('.m').src = fileSrc(e.payload);
+});
+render();
+</script></body></html>

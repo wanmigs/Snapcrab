@@ -1,0 +1,102 @@
+<!doctype html>
+<html class="clear"><head><meta charset="utf-8"><link rel="stylesheet" href="style.css">
+<style>
+  html, body { width: 100%; height: 100%; overflow: hidden; cursor: crosshair; }
+  canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; }
+  #hint { position: fixed; top: 40px; left: 50%; transform: translateX(-50%); background: rgba(0,0,0,.75); color: #fff; padding: 8px 14px; border-radius: 10px; pointer-events: none; }
+</style></head>
+<body class="clear">
+<canvas id="c"></canvas><div id="hint"></div>
+<script src="common.js"></script>
+<script>
+// Fullscreen selection overlay: crosshair, live dimensions, magnifier (when screen is frozen).
+const c = $('#c'), g = c.getContext('2d');
+const dpr = devicePixelRatio;
+let bg = null, info = {}, start = null, cur = { x: innerWidth / 2, y: innerHeight / 2 }, sel = null, done = false;
+c.width = innerWidth * dpr; c.height = innerHeight * dpr; g.scale(dpr, dpr);
+
+const HINTS = {
+  area: 'Drag to capture · Enter: full screen · Esc: cancel',
+  scroll: 'Drag over the area to scroll-capture · Esc: cancel',
+  record: 'Drag to select the recording area · Enter: full screen · Esc: cancel',
+  gif: 'Drag to select the GIF area · Enter: full screen · Esc: cancel',
+};
+
+function rect() {
+  if (!start) return null;
+  const x = Math.min(start.x, cur.x), y = Math.min(start.y, cur.y);
+  return { x, y, w: Math.abs(cur.x - start.x), h: Math.abs(cur.y - start.y) };
+}
+
+function draw() {
+  const W = innerWidth, H = innerHeight;
+  g.clearRect(0, 0, W, H);
+  if (bg) g.drawImage(bg, 0, 0, W, H);
+  const r = rect();
+  g.fillStyle = 'rgba(0,0,0,0.35)';
+  g.beginPath(); g.rect(0, 0, W, H);
+  if (r) g.rect(r.x, r.y + r.h, r.w, -r.h); // hole (opposite winding)
+  g.fill('evenodd');
+  if (r) {
+    g.strokeStyle = '#fff'; g.lineWidth = 1; g.setLineDash([5, 4]);
+    g.strokeRect(r.x + .5, r.y + .5, r.w, r.h); g.setLineDash([]);
+    label(`${Math.round(r.w)} × ${Math.round(r.h)}`, r.x + r.w, r.y + r.h + 6, 'right');
+  } else {
+    // crosshair
+    g.strokeStyle = 'rgba(255,255,255,.75)'; g.lineWidth = 1;
+    g.beginPath(); g.moveTo(cur.x + .5, 0); g.lineTo(cur.x + .5, H); g.moveTo(0, cur.y + .5); g.lineTo(W, cur.y + .5); g.stroke();
+  }
+  if (bg) magnifier();
+  label(`${Math.round(cur.x)}, ${Math.round(cur.y)}`, cur.x + 14, cur.y + 14, 'left');
+}
+
+function label(text, x, y, align) {
+  g.font = '12px -apple-system'; const w = g.measureText(text).width + 12;
+  const lx = Math.min(Math.max(align === 'right' ? x - w : x, 4), innerWidth - w - 4);
+  const ly = Math.min(y, innerHeight - 26);
+  g.fillStyle = 'rgba(0,0,0,.75)'; g.beginPath(); g.roundRect(lx, ly, w, 20, 5); g.fill();
+  g.fillStyle = '#fff'; g.fillText(text, lx + 6, ly + 14);
+}
+
+function magnifier() {
+  const size = 120, zoom = 8, src = size / zoom, s = bg.naturalWidth / innerWidth;
+  let mx = cur.x + 20, my = cur.y - size - 20;
+  if (mx + size > innerWidth) mx = cur.x - size - 20;
+  if (my < 0) my = cur.y + 40;
+  g.save(); g.beginPath(); g.arc(mx + size / 2, my + size / 2, size / 2, 0, 7); g.clip();
+  g.imageSmoothingEnabled = false;
+  g.drawImage(bg, (cur.x - src / 2) * s, (cur.y - src / 2) * s, src * s, src * s, mx, my, size, size);
+  g.strokeStyle = 'rgba(224,69,123,.9)'; g.lineWidth = 1;
+  g.strokeRect(mx + size / 2 - zoom / 2, my + size / 2 - zoom / 2, zoom, zoom);
+  g.restore();
+  g.strokeStyle = '#fff'; g.lineWidth = 2; g.beginPath(); g.arc(mx + size / 2, my + size / 2, size / 2, 0, 7); g.stroke();
+}
+
+function finish(r, full = false) {
+  if (done) return; done = true;
+  inv('selector_done', { rect: r, vw: innerWidth, full });
+}
+
+addEventListener('mousedown', (e) => { start = { x: e.clientX, y: e.clientY }; cur = { ...start }; draw(); });
+addEventListener('mousemove', (e) => { cur = { x: e.clientX, y: e.clientY }; requestAnimationFrame(draw); });
+addEventListener('mouseup', () => {
+  const r = rect(); start = null;
+  if (r && r.w > 3 && r.h > 3) finish(r); else draw();
+});
+addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') finish(null);
+  if (e.key === 'Enter' && info.mode !== 'scroll') finish(null, true);
+});
+addEventListener('contextmenu', (e) => { e.preventDefault(); finish(null); });
+
+(async () => {
+  info = await inv('selector_info');
+  $('#hint').textContent = HINTS[info.mode] || '';
+  if (info.bg) {
+    bg = new Image();
+    bg.onload = draw;
+    bg.src = fileSrc(info.bg);
+  } else draw();
+  win.setFocus();
+})();
+</script></body></html>

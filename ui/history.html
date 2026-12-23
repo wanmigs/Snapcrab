@@ -1,0 +1,66 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><link rel="stylesheet" href="style.css">
+<style>
+  header { position: sticky; top: 0; display: flex; gap: 6px; align-items: center; padding: 10px 14px; background: var(--panel); border-bottom: 1px solid var(--line); z-index: 2; }
+  header input { margin-left: auto; width: 220px; }
+  #grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 14px; padding: 14px; }
+  .it { background: var(--panel); border-radius: 10px; overflow: hidden; border: 1px solid var(--line); position: relative; }
+  .th { height: 132px; background: #111; position: relative; }
+  .th img, .th video { width: 100%; height: 100%; object-fit: cover; }
+  .meta { padding: 6px 9px; font-size: 11px; color: var(--mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .acts { position: absolute; inset: 0; background: rgba(0,0,0,.55); display: flex; flex-wrap: wrap; gap: 5px; align-content: center; justify-content: center; padding: 10px; opacity: 0; transition: .15s; }
+  .th:hover .acts { opacity: 1; }
+  .acts button { background: rgba(255,255,255,.92); color: #111; border: 0; padding: 3px 9px; font-size: 11px; font-weight: 600; }
+  .empty { padding: 60px; text-align: center; color: var(--mute); }
+</style></head>
+<body>
+<header>
+  <button data-f="all" class="on">All</button><button data-f="image">Screenshots</button><button data-f="video">Videos</button><button data-f="gif">GIFs</button>
+  <input id="q" placeholder="Search by name or date…">
+</header>
+<div id="grid"></div>
+<script src="common.js"></script>
+<script>
+// Capture history: everything in the captures folder, newest first.
+let items = [], filter = 'all';
+async function load() { items = await inv('history_items'); draw(); }
+function draw() {
+  const q = $('#q').value.toLowerCase();
+  const list = items.filter((i) => (filter === 'all' || i.kind === filter) && i.name.toLowerCase().includes(q));
+  $('#grid').innerHTML = list.length ? list.map((i) => `
+    <div class="it" data-p="${esc(i.path)}" data-k="${i.kind}">
+      <div class="th">${i.kind === 'video' ? `<video src="${fileSrc(i.path)}#t=0.1" muted preload="metadata"></video>` : `<img src="${fileSrc(i.path)}" loading="lazy" draggable="false">`}
+        <div class="acts">
+          <button data-a="quick">Quick Access</button><button data-a="copy">Copy</button>
+          <button data-a="edit">${i.kind === 'video' ? 'Trim' : 'Annotate'}</button>
+          ${i.kind === 'image' ? '<button data-a="pin">Pin</button><button data-a="text">Copy Text</button>' : ''}
+          <button data-a="upload">Upload</button><button data-a="reveal">Finder</button><button data-a="del">Delete</button>
+        </div></div>
+      <div class="meta">${esc(i.name)}</div>
+    </div>`).join('') : '<div class="empty">No captures yet.</div>';
+}
+$('#grid').onclick = (e) => {
+  const a = e.target.dataset.a, it = e.target.closest('.it'); if (!a || !it) return;
+  const path = it.dataset.p;
+  ({
+    quick: () => inv('quick_access', { path }), copy: () => { inv('copy_file', { path }); toast('Copied'); },
+    edit: () => inv('edit', { path }), pin: () => inv('pin', { path }), reveal: () => inv('reveal', { path }),
+    text: () => inv('ocr_file', { path }).then((t) => toast(t ? 'Text copied' : 'No text found')),
+    upload: () => { toast('Uploading…', 60000); inv('upload', { path }).then(() => toast('Link copied'), (err) => toast(String(err), 4000)); },
+    del: () => { if (confirm('Delete this capture?')) inv('delete_file', { path }); },
+  })[a]();
+};
+$('#grid').onmousedown = (e) => {
+  const it = e.target.closest('.it');
+  if (it && !e.target.dataset.a) dragOnMove(e, it.dataset.p, it.dataset.k);
+};
+$('#grid').ondblclick = (e) => { const it = e.target.closest('.it'); if (it) inv('edit', { path: it.dataset.p }); };
+document.querySelector('header').onclick = (e) => {
+  if (!e.target.dataset.f) return;
+  filter = e.target.dataset.f;
+  document.querySelectorAll('[data-f]').forEach((b) => b.classList.toggle('on', b === e.target)); draw();
+};
+$('#q').oninput = draw;
+T.event.listen('history-changed', load);
+load();
+</script></body></html>

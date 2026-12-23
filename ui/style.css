@@ -1,0 +1,12 @@
+:root { color-scheme: light dark; --accent: #e0457b; --bg: #f5f5f7; --panel: #fff; --fg: #1d1d1f; --mute: #86868b; --line: #d2d2d7; }
+@media (prefers-color-scheme: dark) { :root { --bg: #1c1c1e; --panel: #2c2c2e; --fg: #f5f5f7; --mute: #98989d; --line: #3a3a3c; } }
+* { box-sizing: border-box; }
+html, body { margin: 0; font: 13px -apple-system, BlinkMacSystemFont, system-ui, sans-serif; color: var(--fg); background: var(--bg); user-select: none; -webkit-user-select: none; }
+body.clear, html.clear { background: transparent; }
+button { font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 7px; padding: 5px 10px; cursor: pointer; }
+button:hover { border-color: var(--accent); }
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+button.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+input, select, textarea { font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 5px 7px; }
+#toast { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%) translateY(10px); background: rgba(0,0,0,.82); color: #fff; padding: 7px 14px; border-radius: 9px; opacity: 0; transition: .2s; pointer-events: none; z-index: 99; white-space: nowrap; }
+#toast.show { opacity: 1; transform: translateX(-50%); }

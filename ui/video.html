@@ -1,0 +1,46 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><link rel="stylesheet" href="style.css">
+<style>
+  body { display: flex; flex-direction: column; height: 100vh; }
+  video { flex: 1; min-height: 0; width: 100%; background: #000; }
+  .ctl { padding: 12px 16px; background: var(--panel); border-top: 1px solid var(--line); display: grid; gap: 10px; }
+  .trim { position: relative; height: 26px; }
+  .trim input { position: absolute; inset: 0; width: 100%; pointer-events: none; -webkit-appearance: none; background: none; }
+  .trim input::-webkit-slider-thumb { pointer-events: auto; -webkit-appearance: none; width: 12px; height: 26px; border-radius: 3px; background: var(--accent); cursor: ew-resize; }
+  .track { position: absolute; top: 9px; left: 0; right: 0; height: 8px; border-radius: 4px; background: var(--line); }
+  .sel { position: absolute; top: 9px; height: 8px; background: var(--accent); opacity: .45; border-radius: 4px; }
+  .row { display: flex; gap: 8px; align-items: center; }
+  .row .t { margin-right: auto; font-variant-numeric: tabular-nums; color: var(--mute); }
+</style></head>
+<body>
+<video id="v" controls></video>
+<div class="ctl">
+  <div class="trim"><div class="track"></div><div class="sel" id="sel"></div><input type="range" id="a" step="0.01"><input type="range" id="b" step="0.01"></div>
+  <div class="row"><span class="t" id="t"></span><label><input type="checkbox" id="mute"> Remove audio</label>
+    <button data-k="mov">Save MOV</button><button data-k="mp4">Save MP4</button><button class="primary" data-k="gif">Export GIF</button></div>
+</div>
+<script src="common.js"></script>
+<script>
+// Video trim/convert. Drag the two handles to set start/end; export runs ffmpeg in the backend.
+const v = $('#v'), a = $('#a'), b = $('#b');
+let path;
+const fmt = (s) => `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0')}`;
+function sync(e) {
+  if (+a.value > +b.value - .1) (e?.target === a ? (a.value = +b.value - .1) : (b.value = +a.value + .1));
+  const d = v.duration || 1;
+  $('#sel').style.left = (a.value / d * 100) + '%'; $('#sel').style.width = ((b.value - a.value) / d * 100) + '%';
+  $('#t').textContent = `${fmt(+a.value)} – ${fmt(+b.value)}  (${fmt(b.value - a.value)})`;
+  if (e) v.currentTime = +e.target.value;
+}
+a.oninput = b.oninput = sync;
+v.ontimeupdate = () => { if (v.currentTime > +b.value) { v.pause(); v.currentTime = +a.value; } };
+v.onloadedmetadata = () => { a.max = b.max = v.duration; a.value = 0; b.value = v.duration; sync(); };
+document.querySelector('.row').onclick = async (e) => {
+  const kind = e.target.dataset.k; if (!kind) return;
+  toast('Exporting…', 120000);
+  try { const p = await inv('video_export', { path, start: +a.value, end: +b.value, kind, mute: $('#mute').checked }); toast('Saved ' + p.split('/').pop(), 3000); }
+  catch (err) { toast(String(err), 5000); }
+};
+addEventListener('keydown', (e) => { if (e.metaKey && e.key === 'w') win.close(); });
+(async () => { path = await inv('window_arg'); win.setTitle('Trim: ' + path.split('/').pop()); v.src = fileSrc(path); })();
+</script></body></html>

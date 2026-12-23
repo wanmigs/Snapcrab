@@ -1,0 +1,376 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><link rel="stylesheet" href="style.css">
+<style>
+  body { display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
+  .bar { display: flex; align-items: center; gap: 4px; padding: 7px 10px; background: var(--panel); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  .bar .sep { width: 1px; height: 22px; background: var(--line); margin: 0 4px; }
+  .tool { min-width: 32px; padding: 4px 7px; }
+  .sw { width: 20px; height: 20px; border-radius: 50%; border: 2px solid transparent; padding: 0; }
+  .sw.on { border-color: var(--fg); }
+  .spacer { flex: 1; }
+  #wrap { flex: 1; overflow: auto; display: grid; place-items: center; background:
+    repeating-conic-gradient(rgba(128,128,128,.12) 0 25%, transparent 0 50%) 0 0 / 20px 20px; position: relative; }
+  canvas { box-shadow: 0 2px 16px rgba(0,0,0,.25); }
+  #bgpanel { display: none; gap: 10px; align-items: center; padding: 7px 12px; background: var(--panel); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  #bgpanel.show { display: flex; }
+  .grad { width: 26px; height: 20px; border-radius: 5px; border: 2px solid transparent; padding: 0; }
+  .grad.on { border-color: var(--fg); }
+  #txt { position: absolute; display: none; background: transparent; border: 1px dashed var(--accent); outline: none; resize: none; overflow: hidden; font-weight: 700; line-height: 1.2; padding: 0 2px; white-space: pre; }
+</style></head>
+<body>
+<div class="bar" id="tools"></div>
+<div id="bgpanel">
+  <label><input type="checkbox" id="bgOn"> Background</label>
+  <span id="grads"></span>
+  <label>Padding <input type="range" id="pad" min="0" max="200" value="64"></label>
+  <label>Corners <input type="range" id="rad" min="0" max="40" value="12"></label>
+  <label><input type="checkbox" id="shadow" checked> Shadow</label>
+</div>
+<div id="wrap"><canvas id="c"></canvas><textarea id="txt" spellcheck="false"></textarea></div>
+<script src="common.js"></script>
+<script>
+// Annotation editor. Objects live in image coordinates; render() draws base image + objects.
+const TOOLS = [
+  ['select', '↖', 'V', 'Select / move (Delete removes)'], ['arrow', '➚', 'A', 'Arrow'], ['line', '╱', 'L', 'Line'],
+  ['rect', '▭', 'R', 'Rectangle'], ['ellipse', '◯', 'O', 'Ellipse'], ['pen', '✎', 'P', 'Pen'],
+  ['marker', '▌', 'H', 'Highlighter'], ['text', 'T', 'T', 'Text'], ['counter', '①', 'N', 'Counter'],
+  ['blur', '◌', 'B', 'Blur'], ['pixel', '▦', 'X', 'Pixelate'], ['spot', '◐', 'S', 'Spotlight'], ['crop', '⌗', 'C', 'Crop'],
+];
+const COLORS = ['#ff3b30', '#ff9500', '#ffcc00', '#34c759', '#0a84ff', '#af52de', '#ffffff', '#000000'];
+const GRADS = [
+  ['#ff7a59', '#d6336c'], ['#4facfe', '#00f2fe'], ['#43e97b', '#38f9d7'], ['#fa709a', '#fee140'],
+  ['#667eea', '#764ba2'], ['#30cfd0', '#330867'], ['#e0e0e0', '#bdbdbd'], ['#232526', '#414345'],
+];
+let path, base, objs = [], undo = [], redo = [], tool = 'arrow', color = COLORS[0], size = 2, fill = false;
+let drag = null, selected = null, U = 1;
+const bgs = { on: false, grad: 0, pad: 64, rad: 12, shadow: true };
+const c = $('#c'), g = c.getContext('2d');
+
+// ---------- toolbar ----------
+function buildBar() {
+  const b = $('#tools');
+  b.innerHTML = TOOLS.map(([id, icon, key, title]) => `<button class="tool" data-tool="${id}" title="${title} (${key})">${icon}</button>`).join('')
+    + '<span class="sep"></span>'
+    + COLORS.map((col) => `<button class="sw" data-color="${col}" style="background:${col}" title="${col}"></button>`).join('')
+    + `<input type="color" id="custom" value="#ff3b30" title="Custom color" style="width:28px;height:24px;padding:0;border:0;background:none">`
+    + '<span class="sep"></span>'
+    + `<select id="size" title="Stroke size"><option value="1">Thin</option><option value="2" selected>Medium</option><option value="3">Thick</option><option value="5">Heavy</option></select>`
+    + `<button id="fill" title="Filled shapes (F)">Fill</button>`
+    + '<span class="sep"></span>'
+    + `<button id="undo" title="Undo (⌘Z)">↶</button><button id="redo" title="Redo (⇧⌘Z)">↷</button>`
+    + `<button id="bgBtn" title="Background, padding, rounded corners">Style</button>`
+    + '<span class="spacer"></span>'
+    + `<button id="copy" title="Save & copy (⌘C)">Copy</button><button id="pinBtn" title="Save & pin">Pin</button>`
+    + `<button id="saveNew" title="Save as new file (⇧⌘S)">Save Copy</button><button class="primary" id="save" title="Save (⌘S)">Save</button>`;
+  b.onclick = (e) => {
+    const t = e.target;
+    if (t.dataset.tool) setTool(t.dataset.tool);
+    if (t.dataset.color) setColor(t.dataset.color);
+  };
+  $('#custom').oninput = (e) => setColor(e.target.value);
+  $('#size').onchange = (e) => { size = +e.target.value; if (selected) { snap(); selected.size = size; render(); } };
+  $('#fill').onclick = () => { fill = !fill; $('#fill').classList.toggle('on', fill); if (selected) { snap(); selected.fill = fill; render(); } };
+  $('#undo').onclick = doUndo; $('#redo').onclick = doRedo;
+  $('#bgBtn').onclick = () => $('#bgpanel').classList.toggle('show');
+  $('#save').onclick = () => save(false);
+  $('#saveNew').onclick = () => save(true);
+  $('#copy').onclick = () => save(false, { copy: true });
+  $('#pinBtn').onclick = () => save(false, { pin: true });
+  $('#grads').innerHTML = GRADS.map(([a, z], i) => `<button class="grad" data-g="${i}" style="background:linear-gradient(135deg,${a},${z})"></button>`).join('');
+  $('#grads').onclick = (e) => { if (e.target.dataset.g) { bgs.grad = +e.target.dataset.g; bgs.on = true; syncBg(); } };
+  $('#bgOn').onchange = (e) => { bgs.on = e.target.checked; syncBg(); };
+  $('#pad').oninput = (e) => { bgs.pad = +e.target.value; syncBg(); };
+  $('#rad').oninput = (e) => { bgs.rad = +e.target.value; syncBg(); };
+  $('#shadow').onchange = (e) => { bgs.shadow = e.target.checked; syncBg(); };
+  setTool(tool); setColor(color);
+}
+function syncBg() {
+  $('#bgOn').checked = bgs.on;
+  document.querySelectorAll('.grad').forEach((el) => el.classList.toggle('on', bgs.on && +el.dataset.g === bgs.grad));
+  layout();
+}
+function setTool(t) {
+  tool = t; selected = null; commitText();
+  document.querySelectorAll('[data-tool]').forEach((el) => el.classList.toggle('on', el.dataset.tool === t));
+  c.style.cursor = t === 'select' ? 'default' : t === 'text' ? 'text' : 'crosshair';
+  render();
+}
+function setColor(col) {
+  color = col;
+  document.querySelectorAll('[data-color]').forEach((el) => el.classList.toggle('on', el.dataset.color === col));
+  if (selected) { snap(); selected.color = col; render(); }
+}
+
+// ---------- history ----------
+function snap() { undo.push({ objs: structuredClone(objs), base }); redo = []; }
+function doUndo() { if (!undo.length) return; redo.push({ objs: structuredClone(objs), base }); ({ objs, base } = undo.pop()); selected = null; layout(); }
+function doRedo() { if (!redo.length) return; undo.push({ objs: structuredClone(objs), base }); ({ objs, base } = redo.pop()); selected = null; layout(); }
+
+// ---------- geometry ----------
+const pad = () => (bgs.on ? bgs.pad * U : 0);
+function layout() {
+  c.width = base.width + 2 * pad(); c.height = base.height + 2 * pad();
+  const wrap = $('#wrap'), k = Math.min(1, (wrap.clientWidth - 40) / c.width, (wrap.clientHeight - 40) / c.height);
+  c.style.width = Math.round(c.width * k) + 'px';
+  c.style.height = Math.round(c.height * k) + 'px';
+  render();
+}
+function toImg(e) {
+  const r = c.getBoundingClientRect(), s = c.width / r.width;
+  return { x: (e.clientX - r.left) * s - pad(), y: (e.clientY - r.top) * s - pad() };
+}
+function bbox(o) {
+  if (o.pts) {
+    const xs = o.pts.map((p) => p[0]), ys = o.pts.map((p) => p[1]);
+    return { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) };
+  }
+  if (o.type === 'text') { g.font = font(o); const lines = o.text.split('\n'); return { x: o.x1, y: o.y1, w: Math.max(...lines.map((l) => g.measureText(l).width)), h: lines.length * fs(o) * 1.2 }; }
+  if (o.type === 'counter') { const r = 14 * o.size * U / 2 + 8 * U; return { x: o.x1 - r, y: o.y1 - r, w: 2 * r, h: 2 * r }; }
+  return { x: Math.min(o.x1, o.x2), y: Math.min(o.y1, o.y2), w: Math.abs(o.x2 - o.x1), h: Math.abs(o.y2 - o.y1) };
+}
+function hit(p) {
+  const tol = 8 * U;
+  for (let i = objs.length - 1; i >= 0; i--) {
+    const b = bbox(objs[i]);
+    if (p.x >= b.x - tol && p.x <= b.x + b.w + tol && p.y >= b.y - tol && p.y <= b.y + b.h + tol) return objs[i];
+  }
+  return null;
+}
+function move(o, dx, dy) {
+  if (o.pts) o.pts = o.pts.map(([x, y]) => [x + dx, y + dy]);
+  o.x1 += dx; o.y1 += dy; if (o.x2 !== undefined) { o.x2 += dx; o.y2 += dy; }
+}
+const fs = (o) => (12 + o.size * 6) * U;
+const font = (o) => `700 ${fs(o)}px -apple-system, system-ui, sans-serif`;
+
+// ---------- rendering ----------
+function render(target = g, forExport = false) {
+  const P = pad(), W = base.width, H = base.height;
+  const cv = target.canvas;
+  target.clearRect(0, 0, cv.width, cv.height);
+  if (bgs.on) {
+    const [a, z] = GRADS[bgs.grad], gr = target.createLinearGradient(0, 0, cv.width, cv.height);
+    gr.addColorStop(0, a); gr.addColorStop(1, z);
+    target.fillStyle = gr; target.fillRect(0, 0, cv.width, cv.height);
+  }
+  target.save();
+  target.translate(P, P);
+  const R = bgs.on ? bgs.rad * U : 0;
+  if (bgs.on && bgs.shadow) {
+    target.save(); target.shadowColor = 'rgba(0,0,0,.35)'; target.shadowBlur = 30 * U; target.shadowOffsetY = 10 * U;
+    target.fillStyle = '#000'; target.beginPath(); target.roundRect(0, 0, W, H, R); target.fill(); target.restore();
+  }
+  target.beginPath(); target.roundRect(0, 0, W, H, R); target.clip();
+  target.drawImage(base, 0, 0);
+  for (const o of objs) if (o.type !== 'spot') drawObj(target, o);
+  const spots = objs.filter((o) => o.type === 'spot');
+  if (spots.length) {
+    target.fillStyle = 'rgba(0,0,0,.55)'; target.beginPath(); target.rect(0, 0, W, H);
+    for (const o of spots) { const b = bbox(o); target.ellipse(b.x + b.w / 2, b.y + b.h / 2, b.w / 2, b.h / 2, 0, 0, Math.PI * 2, true); }
+    target.fill('evenodd');
+  }
+  if (!forExport) {
+    if (drag && drag.crop) {
+      const b = bbox(drag.crop);
+      target.fillStyle = 'rgba(0,0,0,.5)'; target.beginPath(); target.rect(0, 0, W, H); target.rect(b.x, b.y + b.h, b.w, -b.h); target.fill('evenodd');
+      target.strokeStyle = '#fff'; target.lineWidth = U; target.strokeRect(b.x, b.y, b.w, b.h);
+    }
+    if (selected) {
+      const b = bbox(selected);
+      target.strokeStyle = '#0a84ff'; target.lineWidth = 1.5 * U; target.setLineDash([6 * U, 4 * U]);
+      target.strokeRect(b.x - 6 * U, b.y - 6 * U, b.w + 12 * U, b.h + 12 * U); target.setLineDash([]);
+    }
+  }
+  target.restore();
+}
+
+function drawObj(t, o) {
+  const lw = o.size * 2 * U;
+  t.save();
+  t.strokeStyle = t.fillStyle = o.color; t.lineWidth = lw; t.lineCap = t.lineJoin = 'round';
+  const b = bbox(o);
+  switch (o.type) {
+    case 'line': t.beginPath(); t.moveTo(o.x1, o.y1); t.lineTo(o.x2, o.y2); t.stroke(); break;
+    case 'arrow': arrow(t, o, lw); break;
+    case 'rect':
+      t.beginPath(); t.roundRect(b.x, b.y, b.w, b.h, 4 * U);
+      if (o.fill) t.fill(); else t.stroke(); break;
+    case 'ellipse':
+      t.beginPath(); t.ellipse(b.x + b.w / 2, b.y + b.h / 2, b.w / 2, b.h / 2, 0, 0, Math.PI * 2);
+      if (o.fill) t.fill(); else t.stroke(); break;
+    case 'pen': case 'marker':
+      if (o.type === 'marker') { t.globalAlpha = .4; t.lineWidth = lw * 5; t.globalCompositeOperation = 'multiply'; t.lineCap = 'square'; }
+      t.beginPath(); o.pts.forEach(([x, y], i) => (i ? t.lineTo(x, y) : t.moveTo(x, y))); t.stroke(); break;
+    case 'text':
+      t.font = font(o); t.textBaseline = 'top';
+      t.shadowColor = o.color === '#ffffff' ? 'rgba(0,0,0,.6)' : 'rgba(255,255,255,.7)'; t.shadowBlur = 3 * U;
+      o.text.split('\n').forEach((l, i) => t.fillText(l, o.x1, o.y1 + i * fs(o) * 1.2)); break;
+    case 'counter': {
+      const r = b.w / 2;
+      t.beginPath(); t.arc(o.x1, o.y1, r, 0, Math.PI * 2); t.fill();
+      t.fillStyle = o.color === '#ffffff' || o.color === '#ffcc00' ? '#000' : '#fff';
+      t.font = `700 ${r * 1.1}px -apple-system`; t.textAlign = 'center'; t.textBaseline = 'middle';
+      t.fillText(o.n, o.x1, o.y1 + r * .05); break;
+    }
+    case 'blur':
+      t.beginPath(); t.rect(b.x, b.y, b.w, b.h); t.clip();
+      t.filter = `blur(${6 * o.size * U}px)`; t.drawImage(base, 0, 0); break;
+    case 'pixel': {
+      if (b.w < 2 || b.h < 2) break;
+      const k = 6 * o.size * U, tmp = document.createElement('canvas');
+      tmp.width = Math.max(1, b.w / k); tmp.height = Math.max(1, b.h / k);
+      tmp.getContext('2d').drawImage(base, b.x, b.y, b.w, b.h, 0, 0, tmp.width, tmp.height);
+      t.imageSmoothingEnabled = false; t.drawImage(tmp, b.x, b.y, b.w, b.h); break;
+    }
+  }
+  t.restore();
+}
+
+function arrow(t, o, lw) {
+  const ang = Math.atan2(o.y2 - o.y1, o.x2 - o.x1), len = Math.hypot(o.x2 - o.x1, o.y2 - o.y1);
+  const head = Math.min(len * .6, lw * 4 + 10 * U);
+  t.beginPath(); t.moveTo(o.x1, o.y1);
+  t.lineTo(o.x2 - Math.cos(ang) * head * .8, o.y2 - Math.sin(ang) * head * .8); t.stroke();
+  t.beginPath(); t.moveTo(o.x2, o.y2);
+  t.lineTo(o.x2 - head * Math.cos(ang - .45), o.y2 - head * Math.sin(ang - .45));
+  t.lineTo(o.x2 - head * Math.cos(ang + .45), o.y2 - head * Math.sin(ang + .45));
+  t.closePath(); t.fill();
+}
+
+// ---------- pointer ----------
+c.onmousedown = (e) => {
+  commitText();
+  const p = toImg(e);
+  if (tool === 'select') {
+    selected = hit(p);
+    if (selected) { snap(); drag = { move: true, last: p }; }
+    if (e.detail === 2 && selected?.type === 'text') editText(selected);
+    render(); return;
+  }
+  if (tool === 'text') { const o = { type: 'text', x1: p.x, y1: p.y, text: '', color, size }; editText(o, true); return; }
+  if (tool === 'counter') {
+    snap(); objs.push({ type: 'counter', x1: p.x, y1: p.y, n: Math.max(0, ...objs.filter((o) => o.type === 'counter').map((o) => o.n)) + 1, color, size });
+    render(); return;
+  }
+  if (tool === 'crop') { drag = { crop: { x1: p.x, y1: p.y, x2: p.x, y2: p.y } }; return; }
+  snap();
+  const o = { type: tool, x1: p.x, y1: p.y, x2: p.x, y2: p.y, color, size, fill };
+  if (tool === 'pen' || tool === 'marker') o.pts = [[p.x, p.y]];
+  objs.push(o); drag = { obj: o };
+};
+addEventListener('mousemove', (e) => {
+  if (!drag) return;
+  let p = toImg(e);
+  if (drag.move) { move(selected, p.x - drag.last.x, p.y - drag.last.y); drag.last = p; }
+  else if (drag.crop) { drag.crop.x2 = p.x; drag.crop.y2 = p.y; }
+  else {
+    const o = drag.obj;
+    if (o.pts) { if (o.type === 'marker' && e.shiftKey) o.pts = [o.pts[0], [p.x, o.pts[0][1]]]; else o.pts.push([p.x, p.y]); }
+    else if (e.shiftKey) {
+      const dx = p.x - o.x1, dy = p.y - o.y1;
+      if (o.type === 'line' || o.type === 'arrow') {
+        const a = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4), l = Math.hypot(dx, dy);
+        p = { x: o.x1 + Math.cos(a) * l, y: o.y1 + Math.sin(a) * l };
+      } else { const m = Math.max(Math.abs(dx), Math.abs(dy)); p = { x: o.x1 + Math.sign(dx) * m, y: o.y1 + Math.sign(dy) * m }; }
+      o.x2 = p.x; o.y2 = p.y;
+    } else { o.x2 = p.x; o.y2 = p.y; }
+  }
+  requestAnimationFrame(() => render());
+});
+addEventListener('mouseup', () => {
+  if (!drag) return;
+  if (drag.crop) applyCrop(bbox(drag.crop));
+  else if (drag.obj) {
+    const b = bbox(drag.obj);
+    if (!drag.obj.pts && b.w < 3 && b.h < 3) { objs.pop(); undo.pop(); }
+  }
+  drag = null; render();
+});
+
+function applyCrop(b) {
+  const x = Math.max(0, Math.round(b.x)), y = Math.max(0, Math.round(b.y));
+  const w = Math.min(base.width - x, Math.round(b.w)), h = Math.min(base.height - y, Math.round(b.h));
+  if (w < 4 || h < 4) return;
+  snap();
+  const nb = document.createElement('canvas'); nb.width = w; nb.height = h;
+  nb.getContext('2d').drawImage(base, x, y, w, h, 0, 0, w, h);
+  base = nb;
+  objs.forEach((o) => move(o, -x, -y));
+  setTool('select'); layout();
+}
+
+// ---------- text ----------
+let editing = null;
+function editText(o, isNew = false) {
+  const ta = $('#txt'), r = c.getBoundingClientRect(), wr = $('#wrap').getBoundingClientRect(), s = r.width / c.width;
+  editing = { o, isNew };
+  ta.value = o.text; ta.style.display = 'block';
+  ta.style.left = (r.left - wr.left + $('#wrap').scrollLeft + (o.x1 + pad()) * s) + 'px';
+  ta.style.top = (r.top - wr.top + $('#wrap').scrollTop + (o.y1 + pad()) * s) + 'px';
+  ta.style.fontSize = fs(o) * s + 'px'; ta.style.color = o.color;
+  const fit = () => { ta.style.width = '10px'; ta.style.height = '10px'; ta.style.width = ta.scrollWidth + 20 + 'px'; ta.style.height = ta.scrollHeight + 'px'; };
+  ta.oninput = fit; fit();
+  if (!isNew) { snap(); o.text = ''; render(); }
+  setTimeout(() => ta.focus());
+}
+function commitText() {
+  if (!editing) return;
+  const ta = $('#txt'), { o, isNew } = editing; editing = null;
+  ta.style.display = 'none';
+  const text = ta.value.replace(/\s+$/, '');
+  if (isNew) { if (text) { snap(); o.text = text; objs.push(o); } }
+  else if (text) o.text = text; else objs.splice(objs.indexOf(o), 1);
+  render();
+}
+$('#txt').onkeydown = (e) => { if (e.key === 'Escape' || (e.key === 'Enter' && !e.shiftKey)) { e.preventDefault(); commitText(); } e.stopPropagation(); };
+
+// ---------- keyboard ----------
+addEventListener('keydown', (e) => {
+  const k = e.key.toLowerCase();
+  if (e.metaKey) {
+    if (k === 'z') { e.preventDefault(); e.shiftKey ? doRedo() : doUndo(); }
+    if (k === 's') { e.preventDefault(); save(e.shiftKey); }
+    if (k === 'c') { e.preventDefault(); save(false, { copy: true }); }
+    if (k === 'w') { e.preventDefault(); win.close(); }
+    return;
+  }
+  if ((k === 'backspace' || k === 'delete') && selected) { snap(); objs.splice(objs.indexOf(selected), 1); selected = null; render(); return; }
+  if (k === 'escape') { selected = null; drag = null; render(); return; }
+  if (k === 'f') { $('#fill').click(); return; }
+  const t = TOOLS.find((x) => x[2].toLowerCase() === k);
+  if (t) setTool(t[0]);
+});
+addEventListener('resize', layout);
+
+// ---------- save ----------
+async function save(asNew, { copy = false, pin = false } = {}) {
+  commitText(); selected = null; render();
+  const out = document.createElement('canvas'); out.width = c.width; out.height = c.height;
+  render(out.getContext('2d'), true); render();
+  const jpg = /\.jpe?g$/i.test(path) && !bgs.on;
+  const data = out.toDataURL(jpg ? 'image/jpeg' : 'image/png', .92).split(',')[1];
+  // A styled background makes a PNG even if the original was a JPG.
+  let target = asNew ? '' : (bgs.on && !/\.png$/i.test(path) ? path.replace(/\.\w+$/, '.png') : path);
+  try {
+    const p = await inv('write_image', { path: target, data, copy });
+    if (!asNew) path = p;
+    toast(copy ? 'Saved & copied' : asNew ? 'Saved copy' : 'Saved');
+    if (pin) inv('pin', { path: p });
+  } catch (err) { toast('Save failed: ' + err, 4000); }
+}
+
+// ---------- load ----------
+(async () => {
+  path = await inv('window_arg');
+  win.setTitle('Annotate: ' + path.split('/').pop());
+  const img = new Image();
+  img.onload = () => {
+    base = document.createElement('canvas'); base.width = img.naturalWidth; base.height = img.naturalHeight;
+    base.getContext('2d').drawImage(img, 0, 0);
+    U = Math.max(1, Math.min(base.width, base.height) / 700);
+    buildBar(); layout();
+  };
+  // Load bytes over IPC (blob URL) so the canvas stays exportable (asset:// would taint it).
+  img.src = URL.createObjectURL(new Blob([await inv('read_file', { path })]));
+})();
+</script></body></html>

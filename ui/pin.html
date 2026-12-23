@@ -1,0 +1,72 @@
+<!doctype html>
+<html class="clear"><head><meta charset="utf-8"><link rel="stylesheet" href="style.css">
+<style>
+  html, body { width: 100%; height: 100%; overflow: hidden; }
+  img { width: 100%; height: 100%; object-fit: fill; display: block; border-radius: 6px; cursor: move; }
+  .tb { position: fixed; top: 6px; right: 6px; display: flex; gap: 4px; opacity: 0; transition: .15s; }
+  body:hover .tb { opacity: 1; }
+  .tb span, .tb button { background: rgba(0,0,0,.65); color: #fff; border: 0; border-radius: 6px; padding: 2px 7px; font-size: 11px; }
+  #menu { position: fixed; display: none; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 4px; box-shadow: 0 6px 20px rgba(0,0,0,.3); z-index: 9; }
+  #menu div { padding: 4px 12px; border-radius: 5px; cursor: default; white-space: nowrap; }
+  #menu div:hover { background: var(--accent); color: #fff; }
+</style></head>
+<body class="clear">
+<img id="img" draggable="false">
+<div class="tb"><span id="zoom">100%</span><button id="close" title="Close (Esc)">✕</button></div>
+<div id="menu">
+  <div data-a="copy">Copy</div><div data-a="edit">Annotate</div><div data-a="reveal">Show in Finder</div>
+  <div data-a="op+">Opacity +</div><div data-a="op-">Opacity −</div><div data-a="reset">Actual size</div><div data-a="close">Close</div>
+</div>
+<script src="common.js"></script>
+<script>
+// Pinned screenshot: always-on-top. Scroll = zoom, ⌥scroll or 1-9/0 = opacity, Esc = close.
+let path, nat = { w: 1, h: 1 }, zoom = 1, opacity = 1;
+const img = $('#img');
+
+async function resize(z) {
+  zoom = Math.min(5, Math.max(.1, z));
+  await win.setSize(new T.dpi.LogicalSize(Math.round(nat.w * zoom), Math.round(nat.h * zoom)));
+  $('#zoom').textContent = Math.round(zoom * 100) + '%';
+}
+function setOpacity(o) { opacity = Math.min(1, Math.max(.1, o)); img.style.opacity = opacity; }
+
+addEventListener('wheel', (e) => {
+  e.preventDefault();
+  if (e.altKey) setOpacity(opacity - e.deltaY * .002); else resize(zoom * (1 - e.deltaY * .002));
+}, { passive: false });
+addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' || (e.metaKey && e.key === 'w')) win.close();
+  if (e.metaKey && e.key === 'c') inv('copy_file', { path });
+  if (e.key >= '0' && e.key <= '9') setOpacity(e.key === '0' ? 1 : +e.key / 10);
+  if (e.key === '+' || e.key === '=') resize(zoom * 1.1);
+  if (e.key === '-') resize(zoom / 1.1);
+});
+img.onmousedown = (e) => { if (e.button === 0 && e.detail === 1) win.startDragging(); };
+addEventListener('dblclick', () => win.close());
+$('#close').onclick = () => win.close();
+addEventListener('contextmenu', (e) => {
+  e.preventDefault();
+  const m = $('#menu'); m.style.display = 'block';
+  m.style.left = Math.min(e.clientX, innerWidth - m.offsetWidth - 4) + 'px';
+  m.style.top = Math.min(e.clientY, innerHeight - m.offsetHeight - 4) + 'px';
+});
+addEventListener('click', () => { $('#menu').style.display = 'none'; });
+$('#menu').onclick = (e) => {
+  ({
+    copy: () => { inv('copy_file', { path }); toast('Copied'); },
+    edit: () => inv('edit', { path }), reveal: () => inv('reveal', { path }),
+    'op+': () => setOpacity(opacity + .1), 'op-': () => setOpacity(opacity - .1),
+    reset: () => resize(1),
+    close: () => win.close(),
+  })[e.target.dataset.a]?.();
+};
+T.event.listen('file-updated', (e) => { if (e.payload === path) img.src = fileSrc(path); });
+
+(async () => {
+  path = await inv('window_arg');
+  const s = await win.innerSize(), f = await win.scaleFactor();
+  nat = { w: s.width / f, h: s.height / f };
+  img.src = fileSrc(path);
+  img.onload = () => { nat = { w: img.naturalWidth / f, h: img.naturalHeight / f }; zoom = (s.width / f) / nat.w; $('#zoom').textContent = Math.round(zoom * 100) + '%'; };
+})();
+</script></body></html>

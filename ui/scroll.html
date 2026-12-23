@@ -1,0 +1,22 @@
+<!doctype html>
+<html class="clear"><head><meta charset="utf-8"><link rel="stylesheet" href="style.css">
+<style>
+  body { padding: 4px; }
+  .bar { display: flex; align-items: center; gap: 8px; background: rgba(28,28,30,.92); color: #fff; border-radius: 12px; padding: 7px 8px 7px 12px; height: 42px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: #ff453a; animation: p 1s infinite; }
+  @keyframes p { 50% { opacity: .3; } }
+  .txt { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  button { background: #3a3a3c; border-color: #48484a; color: #fff; padding: 4px 10px; }
+</style></head>
+<body class="clear">
+<div class="bar" data-tauri-drag-region>
+  <span class="dot"></span><span class="txt" id="t" data-tauri-drag-region>Scroll the content slowly…</span>
+  <button class="primary" id="done">Done</button><button id="cancel">✕</button>
+</div>
+<script src="common.js"></script>
+<script>
+T.event.listen('scroll-progress', (e) => { $('#t').textContent = `Scroll slowly… ${e.payload}px captured`; });
+$('#done').onclick = () => inv('scroll_finish', { cancel: false });
+$('#cancel').onclick = () => inv('scroll_finish', { cancel: true });
+addEventListener('keydown', (e) => { if (e.key === 'Escape') inv('scroll_finish', { cancel: true }); if (e.key === 'Enter') inv('scroll_finish', { cancel: false }); });
+</script></body></html>
