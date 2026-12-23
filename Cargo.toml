@@ -1,0 +1,9 @@
+[package]
+name = "snapcrab"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+global-hotkey = "0.11.0"
+tao = "0.38.0"
+tray-icon = "0.28.0"
